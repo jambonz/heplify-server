@@ -105,8 +105,8 @@ jobs:
       - name: Copy to S3
         if: startsWith(github.ref, 'refs/tags/')
         run: |
-          aws s3 cp heplify-server*.deb s3://${{ secrets.AWS_S3_BUCKET }}/heplify-server/
-          aws s3 cp heplify-server*.sha256 s3://${{ secrets.AWS_S3_BUCKET }}/heplify-server/
+          aws s3 cp heplify-server*.deb s3://${{ secrets.AWS_S3_BUCKET }}/heplify-server/trixie/
+          aws s3 cp heplify-server*.sha256 s3://${{ secrets.AWS_S3_BUCKET }}/heplify-server/trixie/
 
   # Reindex the apt repo once, after BOTH arch builds have uploaded — a
   # separate job (not an in-job step) so the dispatch fires a single time
