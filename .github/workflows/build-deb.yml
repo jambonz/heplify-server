@@ -17,34 +17,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - distro: bookworm
-            arch: amd64
+          - arch: amd64
             runner: ubuntu-22.04
-          - distro: bookworm
-            arch: arm64
+          - arch: arm64
             runner: ubuntu-22.04-arm
-          - distro: trixie
-            arch: amd64
-            runner: ubuntu-24.04
-            container: debian:trixie
-            suffix: +deb13
-          - distro: trixie
-            arch: arm64
-            runner: ubuntu-24.04-arm
-            container: debian:trixie
-            suffix: +deb13
     runs-on: ${{ matrix.runner }}
-    # On a tag, a trixie failure must not block the bookworm release.
-    continue-on-error: ${{ matrix.distro == 'trixie' && startsWith(github.ref, 'refs/tags/') }}
-    container: ${{ matrix.container }}
-    timeout-minutes: 45
     permissions:
       id-token: write   # mint the OIDC token for AWS role assumption
       contents: read
 
-    steps:
+    steps: &build-steps
       - name: Bootstrap container
-        if: matrix.container
+        if: matrix.suffix
         run: |
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates sudo
@@ -103,14 +87,14 @@ jobs:
       - name: Upload deb as workflow artifact
         uses: actions/upload-artifact@v6
         with:
-          name: heplify-server-deb-${{ matrix.distro }}-${{ matrix.arch }}
+          name: heplify-server${{ matrix.suffix }}-deb-${{ matrix.arch }}
           path: |
             heplify-server_*.deb
             heplify-server_*.deb.sha256
 
       - name: Configure AWS credentials
         # The apt repo has no trixie suite: a +deb13 deb there would reach bookworm hosts.
-        if: startsWith(github.ref, 'refs/tags/') && matrix.distro == 'bookworm'
+        if: startsWith(github.ref, 'refs/tags/') && !matrix.suffix
         # No static credential: the job presents a short-lived GitHub OIDC
         # token and assumes a role whose trust policy admits only this
         # repository and whose permissions are scoped to this package's
@@ -121,10 +105,29 @@ jobs:
           aws-region: ${{ secrets.AWS_S3_REGION }}
 
       - name: Copy to S3
-        if: startsWith(github.ref, 'refs/tags/') && matrix.distro == 'bookworm'
+        if: startsWith(github.ref, 'refs/tags/') && !matrix.suffix
         run: |
           aws s3 cp heplify-server*.deb s3://${{ secrets.AWS_S3_BUCKET }}/heplify-server/
           aws s3 cp heplify-server*.sha256 s3://${{ secrets.AWS_S3_BUCKET }}/heplify-server/
+
+  # Its own job, so a trixie failure cannot hold back a bookworm release.
+  build-deb-trixie:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            suffix: +deb13
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            suffix: +deb13
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps: *build-steps
 
   # Reindex the apt repo once, after BOTH arch builds have uploaded — a
   # separate job (not an in-job step) so the dispatch fires a single time
