@@ -2,6 +2,9 @@ name: Build Debian Package
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths-ignore:
+      - '**.md'
   push:
     tags:
       - 'v*'
@@ -15,15 +18,27 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
           - arch: arm64
-            runner: ubuntu-22.04-arm
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    container: debian:trixie
     permissions:
       id-token: write   # mint the OIDC token for AWS role assumption
       contents: read
 
     steps:
+      - name: Bootstrap container
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git curl ca-certificates sudo awscli
+          git config --global --add safe.directory '*'
+
+      - name: Check that the apt repo has the Debian 13 suites
+        # Without them the apt repo offers this deb to Debian 12 hosts.
+        if: startsWith(github.ref, 'refs/tags/')
+        run: curl -fsS --retry 3 -o /dev/null https://jambonz-debian-packages.s3.us-east-2.amazonaws.com/debian/dists/trixie-staging/InRelease
+
       - name: Checkout code
         uses: actions/checkout@v4
         with:
@@ -69,11 +84,20 @@ jobs:
 
       - name: Prepare artifacts
         run: |
-          cp ../heplify-server*.deb .
-          sha256sum heplify-server*.deb > heplify-server_${{ steps.version.outputs.VERSION }}_${{ matrix.arch }}.deb.sha256
+          cp ../heplify-server_*.deb .
+          sha256sum heplify-server_*.deb > heplify-server_${{ steps.version.outputs.VERSION }}_${{ matrix.arch }}.deb.sha256
           ls -la heplify-server*
 
+      - name: Upload deb as workflow artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: heplify-server-deb-${{ matrix.arch }}
+          path: |
+            heplify-server_*.deb
+            heplify-server_*.deb.sha256
+
       - name: Configure AWS credentials
+        if: startsWith(github.ref, 'refs/tags/')
         # No static credential: the job presents a short-lived GitHub OIDC
         # token and assumes a role whose trust policy admits only this
         # repository and whose permissions are scoped to this package's
@@ -84,9 +108,10 @@ jobs:
           aws-region: ${{ secrets.AWS_S3_REGION }}
 
       - name: Copy to S3
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
-          aws s3 cp heplify-server*.deb s3://${{ secrets.AWS_S3_BUCKET }}/heplify-server/
-          aws s3 cp heplify-server*.sha256 s3://${{ secrets.AWS_S3_BUCKET }}/heplify-server/
+          aws s3 cp heplify-server*.deb s3://${{ secrets.AWS_S3_BUCKET }}/heplify-server/trixie/
+          aws s3 cp heplify-server*.sha256 s3://${{ secrets.AWS_S3_BUCKET }}/heplify-server/trixie/
 
   # Reindex the apt repo once, after BOTH arch builds have uploaded — a
   # separate job (not an in-job step) so the dispatch fires a single time
